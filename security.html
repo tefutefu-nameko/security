@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>暗号化実習（送信者・盗聴者・受信者）</title>
+<style>
+  body{font-family:system-ui, "Hiragino Kaku Gothic ProN","Yu Gothic",Arial; background:#f6f8fb; padding:18px}
+  h1{font-size:20px; margin-bottom:6px}
+  .row{display:flex; gap:12px; flex-wrap:wrap}
+  .card{background:#fff; padding:14px; border-radius:10px; box-shadow:0 2px 8px rgba(16,24,40,0.06); flex:1; min-width:300px}
+  label{display:block; margin-top:8px; font-size:13px}
+  textarea{width:100%; height:80px; font-family:monospace; padding:8px; box-sizing:border-box}
+  select,input[type="number"]{padding:6px; font-size:14px}
+  button{margin-top:8px; padding:8px 12px; border-radius:8px; border:0; background:#0b63ff; color:white; cursor:pointer}
+  .muted{color:#666; font-size:13px}
+  .log{background:#0b1220; color:#dff7cc; padding:8px; height:140px; overflow:auto; border-radius:6px; font-family:monospace}
+  .controls{display:flex; gap:8px; flex-wrap:wrap}
+  small{color:#444}
+</style>
+</head>
+<body>
+<h1>暗号化実習（送信者・盗聴者・受信者）</h1>
+<p class="muted">送信者が選択した言葉を鍵でシーザー暗号化して送信します。暗号文は自動で受信者へ届きます。盗聴者は暗号文を盗み見たり、総当たりで復号候補を確認できます。</p>
+
+<div class="row">
+  <div class="card">
+    <h2>送信者</h2>
+    <label>平文（選択肢）</label>
+    <select id="plaintextSelect">
+      <option>SECURITY</option>
+      <option>INTERNET</option>
+      <option>PASSWORD</option>
+      <option>WEAKNESS</option>
+      <option>FIREWALL</option>
+    </select>
+
+    <label>鍵（シフト数 0〜25）</label>
+    <input type="number" id="sendKey" value="3" min="0" max="25"/>
+
+    <div class="controls">
+      <button id="sendBtn">暗号化して送信 ▶</button>
+      <button id="showPlainBtn" style="background:#6b7280">平文を表示</button>
+    </div>
+
+    <label style="margin-top:8px">生成された暗号文（※送信後、盗聴者パネルと受信者に表示されます）</label>
+    <textarea id="generatedCipher" readonly></textarea>
+
+    <h2>暗号化されたものを送信</h2>
+    <textarea id="plaintext"></textarea>
+    <div class="controls">
+      <button id="sendBtn2">暗号を送信 ▶</button>
+    </div>
+
+  </div>
+
+  <div class="card">
+    <h2>盗聴者</h2>
+    <label>見えている暗号文</label>
+    <div id="eavesSeen" class="log">(まだ送信されていません)</div>
+
+    <div style="margin-top:8px" class="controls">
+      <button id="viewBtn">盗み見る</button>
+      <button id="bruteBtn">総当たり（k=0〜25）</button>
+    </div>
+
+    <label style="margin-top:10px">総当たり結果（候補）</label>
+    <div id="bruteResults" class="log"></div>
+  </div>
+
+  <div class="card">
+    <h2>受信者</h2>
+    <label>受け取った暗号文</label>
+    <textarea id="received" readonly></textarea>
+
+    <label>受信側の鍵（シフト数）</label>
+    <input type="number" id="recvKey" value="3" min="0" max="25"/>
+
+    <div class="controls">
+      <button id="decryptBtn">復号する</button>
+      <button id="clearRecv" style="background:#6b7280">クリア</button>
+    </div>
+
+    <label style="margin-top:8px">復号結果</label>
+    <div id="decrypted" class="log"></div>
+  </div>
+</div>
+
+<script>
+// --- シーザー暗号（英大文字・小文字を扱う） ---
+function caesarEncrypt(text, shift){
+  shift = ((shift % 26) + 26) % 26;
+  return text.split('').map(ch => {
+    const c = ch.charCodeAt(0);
+    if(c >= 65 && c <= 90) return String.fromCharCode(((c - 65 + shift) % 26) + 65);
+    if(c >= 97 && c <= 122) return String.fromCharCode(((c - 97 + shift) % 26) + 97);
+    return ch;
+  }).join('');
+}
+function caesarDecrypt(text, shift){ return caesarEncrypt(text, -shift); }
+
+// DOM
+const plaintextSelect = document.getElementById('plaintextSelect');
+const plaintextSelect2 = document.getElementById('plaintext');
+const sendKey = document.getElementById('sendKey');
+const sendBtn = document.getElementById('sendBtn');
+const sendBtn2 = document.getElementById('sendBtn2');
+const showPlainBtn = document.getElementById('showPlainBtn');
+const generatedCipher = document.getElementById('generatedCipher');
+
+const eavesSeen = document.getElementById('eavesSeen');
+const viewBtn = document.getElementById('viewBtn');
+const bruteBtn = document.getElementById('bruteBtn');
+const bruteResults = document.getElementById('bruteResults');
+
+const received = document.getElementById('received');
+const recvKey = document.getElementById('recvKey');
+const decryptBtn = document.getElementById('decryptBtn');
+const decrypted = document.getElementById('decrypted');
+const clearRecv = document.getElementById('clearRecv');
+
+let lastCipher = '';   // 現在の暗号文（ネットワーク上にある状態を想定）
+
+// 送信（自動で受信者へ転送）
+sendBtn.addEventListener('click', () => {
+  const pt = plaintextSelect.value;
+  const k = parseInt(sendKey.value) || 0;
+  const cipher = caesarEncrypt(pt, k);
+  lastCipher = cipher;
+  generatedCipher.value = cipher;
+  // 盗聴者が見れる場所に出す（盗み見るボタンで確認）
+  eavesSeen.textContent = '(暗号文がネットワーク上にあります。盗聴者は「盗み見る」ことができます)';
+  // 受信者へ自動で届ける
+  received.value = cipher;
+  decrypted.textContent = '';
+  bruteResults.textContent = '';
+  alert('暗号文を送信しました（受信者に自動で届きます）。盗聴者は「盗み見る」で暗号文を確認できます。');
+});
+
+// 暗号化されたものの送信
+sendBtn2.addEventListener('click', () => {
+  const pt = plaintextSelect2.value;
+  const cipher = pt
+  lastCipher = cipher;
+  generatedCipher.value = cipher;
+  // 盗聴者が見れる場所に出す（盗み見るボタンで確認）
+  eavesSeen.textContent = '(暗号文がネットワーク上にあります。盗聴者は「盗み見る」ことができます)';
+  // 受信者へ自動で届ける
+  received.value = cipher;
+  decrypted.textContent = '';
+  bruteResults.textContent = '';
+  alert('暗号文を送信しました（受信者に自動で届きます）。盗聴者は「盗み見る」で暗号文を確認できます。');
+});
+
+// 送信前に平文を確認したいとき
+showPlainBtn.addEventListener('click', () => {
+  alert('選択された平文: ' + plaintextSelect.value);
+});
+
+// 盗聴者：盗み見る（暗号文を表示）
+viewBtn.addEventListener('click', () => {
+  if(!lastCipher){ eavesSeen.textContent = '(暗号文がありません)'; return; }
+  eavesSeen.textContent = lastCipher;
+});
+
+// 盗聴者：総当たり（シーザー全鍵） — 候補を出す
+bruteBtn.addEventListener('click', () => {
+  const text = lastCipher || '';
+  if(!text){ bruteResults.textContent = '暗号文がありません'; return; }
+  let out = '';
+  for(let k=0;k<26;k++){
+    out += `k=${k}: ${caesarDecrypt(text, k)}\n`;
+  }
+  bruteResults.textContent = out;
+});
+
+// 受信者：復号
+decryptBtn.addEventListener('click', () => {
+  const c = received.value || '';
+  const k = parseInt(recvKey.value) || 0;
+  if(!c){ decrypted.textContent = '(受信文がありません)'; return; }
+  decrypted.textContent = caesarDecrypt(c, k);
+});
+
+// 受信クリア
+clearRecv.addEventListener('click', () => {
+  received.value = '';
+  recvKey.value = 3;
+  decrypted.textContent = '';
+  generatedCipher.value = '';
+  eavesSeen.textContent = '(まだ送信されていません)';
+  lastCipher = '';
+  bruteResults.textContent = '';
+});
+</script>
+</body>
+</html>
